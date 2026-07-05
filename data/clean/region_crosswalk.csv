@@ -1,0 +1,21 @@
+ireg,nuts2,region_name_std,bdi_name,istat_nuts_code
+1,ITC1,Piemonte,Piemonte,ITC1
+2,ITC2,Valle d'Aosta,Valle d'Aosta/Vallée d'Aoste,ITC2
+3,ITC4,Lombardia,Lombardia,ITC4
+4,ITDA,Trentino-Alto Adige,Trentino-Alto Adige,ITDA
+5,ITD3,Veneto,Veneto,ITD3
+6,ITD4,Friuli-Venezia Giulia,Friuli Venezia Giulia,ITD4
+7,ITC3,Liguria,Liguria,ITC3
+8,ITD5,Emilia-Romagna,Emilia Romagna,ITD5
+9,ITE1,Toscana,Toscana,ITE1
+10,ITE2,Umbria,Umbria,ITE2
+11,ITE3,Marche,Marche,ITE3
+12,ITE4,Lazio,Lazio,ITE4
+13,ITF1,Abruzzo,Abruzzo,ITF1
+14,ITF2,Molise,Molise,ITF2
+15,ITF3,Campania,Campania,ITF3
+16,ITF4,Puglia,Puglia,ITF4
+17,ITF5,Basilicata,Basilicata,ITF5
+18,ITF6,Calabria,Calabria,ITF6
+19,ITG1,Sicilia,Sicilia,ITG1
+20,ITG2,Sardegna,Sardegna,ITG2

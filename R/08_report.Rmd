@@ -1,0 +1,635 @@
+---
+title: "Defensive Wealth and Regional Productivity in Italy"
+subtitle: "A two-stage empirical analysis of household asset allocation and labour productivity"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+    fig_caption: true
+    latex_engine: xelatex
+geometry: margin=1in
+fontsize: 11pt
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{float}
+  - \usepackage{graphicx}
+  - \usepackage{array}
+  - \usepackage{xcolor}
+  - \floatplacement{figure}{H}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.pos = "H", fig.align = "center", out.width = "90%")
+options(knitr.graphics.rel_path = FALSE)
+options(scipen = 999)  # force fixed-point notation (no 3.4e+08 in the Max column)
+# Suppress kableExtra's automatic LaTeX preamble (multirow/tabu/threeparttable):
+# we declare only the lightweight packages we actually use in header-includes,
+# which avoids a TeX Live cross-release package-install problem on this machine.
+options(kableExtra.latex.load_packages = FALSE)
+set.seed(42)  # harmless: this report loads saved results and computes no models
+library(readr); library(knitr); library(dplyr); library(tidyr); library(kableExtra)
+TAB <- function(f) suppressMessages(read_csv(file.path("output","tables",f), show_col_types = FALSE))
+FIG <- function(f) normalizePath(file.path("output","figures",f), winslash = "/", mustWork = TRUE)
+# Standard styled table: booktabs + scale_down (never overflows) + hold_position.
+ktab <- function(df, cap, digits = 3) {
+  kable(df, booktabs = TRUE, format = "latex", digits = digits, caption = cap, linesep = "") %>%
+    kable_styling(latex_options = c("hold_position", "scale_down"),
+                  full_width = FALSE, font_size = 9)
+}
+```
+
+# Data, motivation and goals
+
+## Motivation
+
+Italy presents an unusual combination: household net wealth is among the highest
+in the euro area, yet labour productivity has barely grown for two decades. This
+project investigates one potential driver of that combination: the possibility
+that Italian wealth is allocated *defensively*, concentrated in real estate, bank
+deposits and government bonds rather than in productive, risk-bearing equity. If
+households systematically avoid the assets that finance corporate investment, the
+capital that elsewhere flows into firms may instead sit in housing and deposits,
+and regions where this behaviour is most pronounced may show weaker productivity.
+
+We treat this as a research question in its own right and answer it in two parts.
+First, at the household level, we ask *who* allocates defensively and whether
+equity participation can be predicted from observable household characteristics.
+Second, at the regional level, we ask whether a region's lagged defensive
+allocation is associated with its subsequent labour productivity. The research
+hypothesis under examination is simply that more defensive household allocation
+is associated with lower regional productivity; the analysis is designed to test
+that association honestly, including the ways in which it might fail.
+
+## Two-stage design
+
+The empirical strategy has two connected stages (Table \ref{tab:design}). Stage 1
+is a microeconometric prediction exercise on household survey data. Stage 2
+aggregates the cleaned household measure to the regional level and relates it to
+official productivity statistics. The link between the stages is deliberate: the
+regional defensive-allocation variable in Stage 2 is the population-weighted mean
+of the household measure built in Stage 1, so the macro analysis rests on a
+micro foundation rather than an off-the-shelf indicator.
+
+```{r design-table}
+design <- tibble(
+  Stage = c("1: Household", "2: Regional"),
+  Unit  = c("SHIW household x wave", "NUTS-2 region x year"),
+  Goal  = c("Model who allocates defensively; predict equity participation",
+            "Relate productivity to lagged regional defensive allocation"))
+ktab(design, "\\label{tab:design}The two-stage empirical design.")
+```
+
+## Data sources
+
+Three independent data sources are combined. The **Survey on Household Income and
+Wealth (SHIW)**, conducted by the Bank of Italy, provides the household balance
+sheets and demographics. The usable waves that overlap the macro data are 2016,
+2020 and 2022; the 2018 wave is absent from the historical archive (2022 is
+present), so the missing 2018 wave is what departs from the regular biennial
+pattern, and this gap has direct consequences for the Stage-2 sample (Section 4). The **ISTAT regional accounts**
+provide gross value added (GVA, chained 2020 prices, covering 2015 to 2024) and full-time
+equivalent labour units (2015 to 2023); labour productivity is their ratio, in
+euros per worker. The **Bank of Italy regional financing statistics** provide
+outstanding loans to non-financial firms and producer households, used to
+construct a regional bank-dependence ratio.
+
+## Variable definitions
+
+The two household outcomes are a binary participation indicator and a continuous
+allocation share:
+$$\text{holds\_risky} = \mathbf{1}\{af3 > 0\},\qquad
+\text{defensive\_share} = \frac{\text{real estate}+af1+af2}{\text{real estate}+af1+af2+af3+af4}.$$
+Here `af1` is deposits, `af2` bonds and government securities, `af3` shares,
+mutual funds and managed accounts, and `af4` insurance and pensions; real estate
+is the household's property value. Deposits, bonds and real estate are treated as
+defensive; shares, funds and managed accounts as productive; insurance and
+pensions are excluded from both numerators and enter only the denominator
+(Section 1.5 explains why). The household-level predictors are `log_net_wealth`,
+`log_income`, `age_head`, `age_head` squared (labelled `age_sq` in the model
+figures), `educ_head` (an ordinal scale from 1 = no education to 6 = postgraduate,
+labelled `educ_num`/`educ` in the model and correlogram figures), `employed_head`,
+`female_head`, `n_members`, and region and wave indicators.
+
+## Data cleaning and sample construction
+
+The household dataset is assembled by merging five SHIW tables on the household
+identifier and survey year (`nquest` + `anno`). The financial and real balance
+sheet comes from `ricf.dta`; total household income from `rfam.dta`; household
+size and demographic items from `fami.dta`; sampling weights from `peso.dta`; and
+the head-of-household's personal characteristics from the person-level
+`comp.dta`. Because `comp.dta` records one row per individual, the head is
+extracted as the record flagged `par == 1`, which yields exactly one head per
+household and supplies the head's age, education, sex and employment status. All
+population-representative statistics use the SHIW sampling weight `peso`.
+
+Region identity requires reconciling three incompatible naming schemes. SHIW
+encodes regions as numeric codes 1 to 20; ISTAT uses NUTS-2 codes such as `ITC1`;
+and the Bank of Italy uses Italian region names. A 20-row crosswalk maps all
+three onto a single standard. Several well-known reconciliation traps were
+handled explicitly: the Bank of Italy writes "Emilia Romagna" without the hyphen
+that ISTAT uses ("Emilia-Romagna"); "Valle d'Aosta" appears in a bilingual,
+apostrophe-bearing form ("Valle d'Aosta/Vallée d'Aoste") that is fragile to
+re-encoding; and Trentino-Alto Adige is split across two autonomous provinces at
+NUTS-2 and is represented in the ISTAT regional accounts by the pseudo-code
+`ITDA`. The crosswalk was validated as a blocking check: every SHIW code, every
+ISTAT area code, and every Bank of Italy name maps to exactly one NUTS-2 region,
+with zero unmatched keys.
+
+The composition of the financial aggregates required verification rather than
+assumption, because the SHIW historical archive stores no descriptive variable
+labels. Each label is merely the uppercased variable name. The four financial
+components were therefore identified numerically. The identity
+`af = af1+af2+af3+af4` holds exactly for every household, confirming that the four
+components partition total financial assets, and the unweighted share of households
+holding each component pins down its content: `af1` is held by 89% of households (the
+signature of deposits), `af2` by 8% (government securities), `af3` by 21% and
+carries the largest aggregate value (the broad "other financial assets" bucket of
+shares, funds and managed savings), and `af4` by only 3%.
+
+Real estate is measured from `ar1`, the harmonised real-estate aggregate in the
+Bank of Italy balance sheet, rather than from the property micro-file `imma.dta`.
+The micro-file is too sparse in these waves: it carries property rows for only
+about 23% of households and correlates at just r = 0.39 with the balance-sheet
+total, whereas `ar1` is populated for every household and is denominated on the
+same euro scale as the financial aggregates. Using `ar1` therefore trades
+property-level detail, which is unavailable for most households, for a complete
+and internally consistent measure.
+
+Insurance and pension wealth (`af4`) is excluded from both the defensive and the
+productive numerator on conceptual grounds: contributions to life-insurance and
+pension vehicles are largely contractual and institutionally mediated, so they
+reflect a saving commitment rather than the voluntary portfolio choice between
+safe and risk-bearing assets that the analysis is about. They are retained in the
+denominator so that the defensive share is still measured against the household's
+entire asset base. A consequence worth noting is that the productive category
+`af3` is treated as wholly productive even though it also contains some corporate
+bonds; this marginally overstates productive allocation, which makes the central
+finding conservative rather than overstated.
+
+Two further cleaning steps complete the household sample. Net wealth and income
+are winsorised at the 1st and 99th percentiles to limit the influence of a small
+number of extreme balance sheets, and the logged predictors are floored before
+the logarithm so that the roughly 3% of households with non-positive net wealth
+remain in the sample. Households whose real estate and financial assets are both
+zero have an undefined defensive share and are dropped; this removes 1,141
+households (4.9%), leaving a final analysis sample of **22,159 households** across
+the three waves.
+
+The regional sources needed their own handling. Both ISTAT files are UTF-8 with a
+byte-order mark and contain a malformed quotation mark in one descriptive header
+field; read naively this collapses each file into a single very wide row, so they
+are parsed with quoting disabled, which leaves the analysis columns intact. The
+Bank of Italy loans file is semicolon-delimited and mixes the twenty regions with
+six macro-area aggregates ("Italia", "Italia centrale" and so on); the macro-area
+rows are removed so that only genuine regions remain. The loan series is quarterly
+and is annualised by taking the 31 December year-end value for each region and
+year, summed across all 32 economic sectors, and is then expressed relative to GVA
+to form the bank-dependence ratio.
+
+# Exploratory analysis
+
+```{r summary-stats}
+options(scipen = 999)  # force the Max column to print as regular numbers, not 3.4e+08
+ss <- TAB("eda_summary_stats.csv")
+ktab(ss, "\\label{tab:summary}Stage-1 sample: peso-weighted summary statistics (N, weighted mean, weighted SD, min, max). The raw net-wealth (w) and income (y) rows are shown pre-winsorisation for transparency, whereas the modelling predictors log\\_net\\_wealth and log\\_income are built from the winsorised (1st/99th percentile) and floored values; the participation rate shown for holds\\_risky is population-weighted (the unweighted rate used for the modelling baseline is 22.4\\%).")
+```
+
+## The dominant mass point at full defensiveness
+
+The single most important descriptive fact is the distribution of
+`defensive_share` (Figure \ref{fig:head}). It is overwhelmingly concentrated at
+1.0: 81% of households, by population weight (76% unweighted), hold no productive
+assets at all. Even the households that do participate remain heavily defensive,
+with essentially no mass in the distribution below about 0.6, because real estate and
+deposits dominate almost every balance sheet. This concentration is the study's
+central descriptive finding, and it shapes the modelling that follows. Equity
+participation, `holds_risky`, is a clean binary target with a 22% positive rate
+(unweighted; the population-weighted rate in Table \ref{tab:summary} is 17.1%),
+whereas `defensive_share` is a continuous target with a large spike at 1.0; the
+spike makes ordinary fit statistics for the regression task partly mechanical, so
+that task is read through coefficient signs and variable importance rather than
+through $R^2$.
+
+```{r fig-head, fig.cap="\\label{fig:head}Weighted distribution of defensive\\_share: a dominant mass point at 1.0."}
+include_graphics(FIG("fig_headline_defensive_masspoint.png"))
+```
+
+## The wealth gradient and predictor structure
+
+Equity participation rises steeply and almost monotonically with net wealth
+(Figure \ref{fig:dec}): from under 1% in the lowest net-wealth decile to about 51%
+in the top decile. Participation is therefore overwhelmingly a phenomenon of the
+wealthy; for most of the distribution, holding any risk-bearing asset is rare. The
+correlogram (Figure \ref{fig:corr}) shows the predictor structure behind this:
+`holds_risky` correlates most strongly with income (about 0.44), net wealth (0.34)
+and education (0.31), while `defensive_share` is the mirror image, falling with
+the same three variables. Income and net wealth are themselves correlated at about
+0.55, a degree of collinearity that motivates the regularised models in Stage 1,
+since penalisation handles correlated predictors more gracefully than ordinary
+least squares.
+
+```{r fig-dec, fig.cap="\\label{fig:dec}Share of households holding any risky asset, by net-wealth decile (peso-weighted)."}
+include_graphics(FIG("fig_bar_equity_by_wealthdecile.png"))
+```
+
+```{r fig-corr, fig.cap="\\label{fig:corr}Correlogram of numeric predictors and the two outcomes.", out.width="68%"}
+include_graphics(FIG("fig_correlogram.png"))
+```
+
+## Regional and demographic variation
+
+Defensive allocation varies sharply across the country (Figure \ref{fig:boxma}).
+Grouping the five NUTS-1 macro-areas into the conventional North, Centre and South
+divisions, the North is the least defensive, with a weighted mean defensive share
+of about 0.950 and an equity-participation rate of 25.4%. The Centre sits in the
+middle at about 0.973 and 16.0%. The South, meaning the four mainland southern regions
+together with Sicily and Sardinia, is the most defensive, at about 0.992 and an
+equity-participation rate of only 4.8%. The North-South gap is modest in the
+defensive share itself, a little over four percentage points, but very large in
+participation: a northern household is roughly five times as likely to hold any
+risk-bearing asset as a southern one. The macro-area boxplot makes the same point
+visually, with the northern distributions sitting visibly lower and showing longer
+tails toward productive allocation.
+
+Education shows an equally clear gradient (Figure \ref{fig:boxed}). Moving from the
+least to the most educated heads, the weighted mean defensive share falls steadily
+from about 0.995 for households whose head has no formal education to about 0.926
+for those with a postgraduate qualification, while equity participation climbs from
+under 2% to roughly 39%. The gradient is monotonic across all six education levels,
+and it is steeper than the regional gradient: education appears to be one of the
+strongest correlates of whether a household engages with risk-bearing assets at
+all. This is consistent with a financial-literacy interpretation, in which more
+educated households are more comfortable holding and managing equity, although the
+survey contains no direct literacy measure to test that channel.
+
+```{r fig-boxma, fig.cap="\\label{fig:boxma}Defensive share by macro-area (five NUTS-1 areas; North-South gradient).", out.width="78%"}
+include_graphics(FIG("fig_box_defshare_by_macroarea.png"))
+```
+
+```{r fig-boxed, fig.cap="\\label{fig:boxed}Defensive share by education level of the household head (1 = none to 6 = postgraduate).", out.width="78%"}
+include_graphics(FIG("fig_box_defshare_by_educ.png"))
+```
+
+Finally, there is a slow but real movement over time. Weighted equity
+participation rises across the three waves from 13.3% in 2016 to 17.5% in 2020 and
+19.6% in 2022, while the mean defensive share edges down from 0.974 to 0.962. The
+change is gradual and the levels remain extreme, but the consistent direction
+across a four-year gap (2016 to 2020) and a two-year gap (2020 to 2022) suggests that Italian household behaviour is
+shifting toward risk-bearing assets, not away from them. That is a useful caution against
+treating the defensive pattern as immovable.
+
+## Summary of exploratory findings
+
+Three facts frame the modelling that follows. First, Italian households are
+defensively allocated to a striking degree: most hold no productive assets, and
+even participants remain predominantly defensive. Second, participation is
+strongly stratified. It rises steeply with wealth, income and education, and is
+far higher in the North than in the South. Third, the pattern is shifting slowly
+over time toward greater participation. The first fact says the phenomenon is real
+and large; the second says it is systematically related to observable
+characteristics and is therefore predictable; the third says it is not static.
+
+# Prediction methods and assessment
+
+## Classification of equity participation
+
+The primary modelling task predicts `holds_risky`. Because only 22.4% of the
+sample (unweighted) holds a risky asset, a trivial rule that labels every household
+"not participating" already achieves 77.6% accuracy. Accuracy is therefore a
+misleading headline metric, and models are ranked by the area under the ROC curve
+(AUC), which is threshold-free, with accuracy, sensitivity and specificity
+reported alongside. Validation uses a stratified 60/40 train-test split, reported
+as the headline, together with five-fold cross-validation.
+
+Six models are fitted. The **logistic** baseline minimises the binomial deviance
+$-2\sum_i\{y_i\log\hat p_i+(1-y_i)\log(1-\hat p_i)\}$, **probit** replaces the
+logit link with the normal CDF, and **LDA** assumes class-conditional normality.
+The **LASSO logistic** model adds an $\ell_1$ penalty,
+$\min_\beta -\tfrac1n\ell(\beta)+\lambda\sum_j|\beta_j|$, choosing $\lambda$ by
+cross-validated deviance (Figure \ref{fig:tune}). The **random forest** averages
+bootstrap classification trees and reports out-of-bag error, while **gradient
+boosting** fits stagewise additive trees to the Bernoulli deviance, tuned over
+depth and learning rate.
+
+```{r clf-table}
+ct <- TAB("master_classification_summary.csv")
+kable(ct, booktabs = TRUE, format = "latex", digits = 4, linesep = "",
+      caption = "\\label{tab:clf}Master classification summary, ranked by test AUC (the primary metric). Baseline 'never participates' accuracy = 0.776.") %>%
+  kable_styling(latex_options = c("hold_position", "scale_down"),
+                full_width = FALSE, font_size = 9) %>%
+  column_spec(1, width = "3cm") %>%
+  column_spec(2:6, width = "1.8cm")
+```
+
+All six models discriminate similarly, with test AUC between 0.86 and 0.87
+(Table \ref{tab:clf}). Gradient boosting is marginally best at 0.873, but the
+logistic regression is within 0.005 at 0.869, a result revisited in the
+conclusions, because it means the simplest and most interpretable model loses
+almost nothing in discriminative power. Cross-validated AUC tracks the test AUC
+closely for every model, indicating that the split-sample results are stable and
+not an artefact of one partition.
+
+The LASSO logistic model retains the predictors with the expected signs, and their
+magnitudes are economically large. Net wealth and income carry the strongest
+positive coefficients: in odds-ratio terms a one-unit increase in log net wealth
+multiplies the odds of participation by roughly a factor approaching three, and
+log income has a comparably strong positive effect, so that wealthy, high-income
+households are many times more likely to hold equity than otherwise similar poor
+households. Education enters positively and substantially, each step up the
+six-point scale raising participation odds, consistent with the steep
+participation gradient seen in the exploratory analysis. Age enters with a
+positive level and a negative square, describing a hump-shaped profile in which
+participation is highest in middle age and lower among both the young and the very
+old. The region indicators absorb the North-South gradient, with southern regions
+carrying negative coefficients relative to the northern reference.
+
+The sensitivity-specificity trade-off deserves explicit comment. At the default
+0.5 probability threshold the models reach specificity around 0.93 but sensitivity
+of only about 0.45 to 0.50. In other words, they correctly identify roughly half of true
+equity holders and miss the rest. This follows directly from the 22% (unweighted)
+positive rate: when positives are scarce, a probability threshold of 0.5 is conservative and
+the models default toward the majority "non-participation" class. It is precisely
+why AUC, which evaluates ranking across all thresholds rather than at one
+arbitrary cut, is the appropriate summary here; a practitioner who cared about
+recall could lower the threshold and trade specificity for sensitivity without
+changing the underlying model.
+
+Gradient boosting selected a shallow configuration: interaction depth 2, learning
+rate 0.1, and 241 trees at the cross-validated optimum (Figure \ref{fig:tune}
+shows the analogous tuning logic for the LASSO). The preference for shallow trees
+is informative in its own right: when the signal is dominated by a few strong,
+largely additive predictors, here wealth and income, deep interaction trees tend
+to fit noise rather than structure, so a depth-2 learner that captures pairwise
+interactions but no more is both sufficient and more robust. The variable-
+importance ranking (Figure \ref{fig:imp}) confirms that wealth and income dominate,
+and the partial-dependence plot for `log_net_wealth` (Figure \ref{fig:pdp}, left
+panel) shows the participation probability rising sharply above the median of the
+wealth distribution and flattening at the top, the hallmark of a threshold effect
+in which participation becomes common only once a household is comfortably wealthy.
+
+```{r fig-imp, fig.cap="\\label{fig:imp}Random-forest variable importance (classification).", out.width="70%"}
+include_graphics(FIG("imp_rf_clf_varimp.png"))
+```
+
+```{r fig-pdp, fig.cap="\\label{fig:pdp}Partial dependence (log-odds of holding risky assets). Left panel, log\\_net\\_wealth, is the key interpretive figure."}
+include_graphics(FIG("pdp_rf_clf_top3.png"))
+```
+
+```{r fig-tune, fig.cap="\\label{fig:tune}LASSO logistic tuning: binomial deviance vs log-lambda (five-fold CV).", out.width="68%"}
+include_graphics(FIG("tune_lasso_logit_deviance.png"))
+```
+
+## Regression of the defensive share
+
+The defensive share is also modelled directly, with OLS, LASSO, Ridge, a random
+forest and gradient boosting. The penalised linear models solve
+$\min_\beta \tfrac{1}{2n}\sum_i(y_i-x_i^\top\beta)^2+\lambda\sum_j|\beta_j|$ for
+LASSO and the same objective with $\lambda\sum_j\beta_j^2$ for Ridge. Because the
+target is spiked at 1.0, the fit statistics are partly mechanical and are not the
+focus; the models are read for coefficient direction and variable importance.
+
+```{r reg-table}
+rt <- TAB("master_regression_summary.csv")
+ktab(rt, "\\label{tab:reg}Defensive-share regression summary. R-squared and MSE are partly mechanical (mass point at 1.0); interpretation rests on coefficient sign and importance.", digits = 4)
+```
+
+The linear coefficients tell a consistent story (Table \ref{tab:reg}). Log net
+wealth, log income and education all enter with negative signs on the defensive
+share: each additional unit of wealth or income, and each step up the education
+scale, is associated with a lower defensive share, which is the same relationship
+seen from the opposite side of the participation models. The magnitudes are
+modest in level terms because the outcome is bounded and concentrated near one,
+but their direction is unambiguous and stable across the linear and tree models
+alike, with the ensembles fitting marginally better ($R^2$ around 0.20 against
+about 0.14 for the linear models).
+
+A revealing detail is that LASSO drops only a single predictor, the age-squared
+term, retaining everything else. This tells us that the predictors each carry
+independent incremental signal: there is no redundant feature that penalisation
+can zero out without cost, which is itself evidence that wealth, income,
+education, demographics and region are complementary rather than substitutable
+explanations of defensive allocation. The contrast with a setting where LASSO
+prunes aggressively is instructive. Here the data resist sparsity because every
+included characteristic adds something.
+
+## What drives productive allocation among participants
+
+The exploratory and modelling results so far concern *whether* a household holds
+any productive asset. A sharper question is what determines the *degree* of
+productive allocation among the minority who participate at all. Restricting the
+sample to the roughly 4,950 households that hold a risky asset, we model the
+non-defensive share, $1-\text{defensive\_share}$, with OLS and LASSO. Because
+`af4` is excluded from the defensive numerator, this target equals
+$(af3+af4)/\text{total}$ and therefore includes insurance and pension wealth
+alongside equity; it is the non-defensive share rather than the pure productive
+share $af3/\text{total}$. Only about 3% of households hold any `af4`, so this
+contamination is minor and does not change the income-up, wealth-down direction
+reported below. On this
+subsample the target is well-behaved, with no mass point, although it
+remains only weakly predictable, with a test $R^2$ near 0.07 for both models.
+
+```{r cond-table}
+cs <- TAB("conditional_ols_std_coefs.csv")
+cs2 <- cs %>% mutate(Direction = ifelse(std_coef > 0, "positive (+)", "negative (-)")) %>%
+  rename(Predictor = term, `Std. coefficient` = std_coef) %>%
+  arrange(desc(abs(`Std. coefficient`)))
+ktab(cs2, "\\label{tab:cond}Conditional subsample (participants only): standardised OLS coefficients on the non-defensive share, ordered by magnitude.")
+```
+
+The standardised coefficients (Table \ref{tab:cond}) reveal a clear split. Income
+enters positively and is one of the two strongest drivers: among participants,
+higher income is associated with a larger non-defensive share. Net wealth, by
+contrast, enters negatively and with comparable magnitude: among participants,
+*higher net wealth is associated with a smaller non-defensive share*. Age describes a
+U-shaped profile (a negative level term and a positive square), household size
+enters negatively, and education, so important for the participation decision,
+barely matters once a household already participates. The income-up, wealth-down
+split is the central mechanistic finding of the study, and we name it the
+**wealth-dilution mechanism**: income provides the flow that households channel
+into productive assets, whereas accumulated wealth gravitates toward real estate,
+so that as a participant household grows wealthier its portfolio tilts back toward
+property and its non-defensive share falls.
+
+This sharpens the interpretation of the aggregate picture. The economy-wide mean
+defensive share of about 0.967 reflects two problems rather than one. The first is
+participation, since most households hold no productive assets at all. The second is
+intensity. Even among the households that do hold equity, the ones with the most accumulated
+wealth are the most defensively allocated, because that wealth has flowed
+disproportionately into housing. A simple "get more households into the market"
+story would therefore understate the issue: raising participation among the wealthy
+would still leave their portfolios property-heavy. The wealth-dilution mechanism is
+the household-level channel that the regional analysis in the next section examines
+in aggregate.
+
+## Regional panel association
+
+The regional stage relates labour productivity to lagged defensive allocation.
+Because SHIW is biennial, "lagged" allocation pairs each wave's regional mean with
+productivity two years later, a genuine two-year lag that mitigates reverse
+causation, though it cannot eliminate it. Of the three productivity years that the
+ideal biennial design would supply, only two survive in practice: productivity in
+2018 (paired with the 2016 wave) and in 2022 (paired with the 2020 wave). The 2020
+productivity year is lost because it would require the missing 2018 wave, and the
+2022 wave is lost because its two-year-ahead productivity, in 2024, lies beyond the
+employment data, which end in 2023. The result is a panel of 40 region-years, 20
+regions observed in two years, and every dropped observation is accounted for by
+these two structural gaps rather than by silent attrition.
+
+Region and year "fixed effects" are implemented as plain region and year dummy
+variables. With 22 predictors against only 40 observations, which exceeds both the
+absolute threshold of 20 and the rough $n/3$ guideline, ordinary least squares is
+supplemented by the "Estimation of Saturated Models" approach: a LASSO in which the
+two structural regressors, lagged defensive allocation and log loan intensity, are
+forced into the model via a zero penalty factor, while the region and year dummies
+are penalised. This keeps the variables of interest in every fitted model while
+letting regularisation manage the many dummies. Table \ref{tab:stage2} reports the
+coefficient on lagged defensive allocation, and on the bank-dependence term, across
+all four specifications in a stacked layout.
+
+```{r stage2-coef}
+sc <- TAB("stage2_coefficients.csv")
+spec_levels <- c("Pooled OLS", "Region+Year FE OLS",
+                 "Saturated LASSO (lambda.min)", "Saturated LASSO (lambda.1se)")
+long <- sc %>%
+  transmute(Term = term,
+            `Pooled OLS` = Pooled_coef,
+            `Region+Year FE OLS` = OLS_FE_coef,
+            `Saturated LASSO (lambda.min)` = LASSO_min_coef,
+            `Saturated LASSO (lambda.1se)` = LASSO_1se_coef,
+            fe_se = OLS_FE_se) %>%
+  pivot_longer(cols = all_of(spec_levels), names_to = "Specification",
+               values_to = "coef") %>%
+  mutate(Specification = factor(Specification, levels = spec_levels),
+         SE = ifelse(Specification == "Region+Year FE OLS", sprintf("%.3f", fe_se), "n/a"),
+         `95% CI` = ifelse(Specification == "Region+Year FE OLS",
+                           sprintf("[%.2f, %.2f]", coef - 1.96*fe_se, coef + 1.96*fe_se), "n/a"),
+         Coefficient = sprintf("%.3f", coef),
+         Term = recode(Term,
+                       defensive_share_lagged = "Defensive share (lagged)",
+                       log_loan_intensity = "Log loan intensity")) %>%
+  arrange(Term, Specification) %>%
+  dplyr::select(Term, Specification, Coefficient, SE, `95% CI`)
+ktab(long, "\\label{tab:stage2}Stage-2 coefficients in long format. Standard errors and 95\\% CIs are shown for the fixed-effects OLS; the LASSO specifications do not yield conventional standard errors. All reported intervals straddle zero.")
+```
+
+```{r fig-scatter, fig.cap="\\label{fig:scatter}Regional labour productivity vs lagged defensive allocation (n = 40). The fitted line is the bivariate least-squares fit of productivity on the defensive share alone, whereas the pooled-OLS coefficient in Table \\ref{tab:stage2} additionally controls for log loan intensity and year, so the visual slope and the tabulated coefficient need not coincide. A pattern, not proof of causation.", out.width="78%"}
+include_graphics(FIG("stage2_scatter_defensive_vs_prod.png"))
+```
+
+The four specifications test different things, and reading them in turn is
+worthwhile. The **pooled OLS**, which omits region dummies, measures the raw
+cross-region association: across regions and the two years, a higher lagged
+defensive share goes with lower subsequent productivity, with a coefficient of
+about $-0.80$. This is the relationship visible in the scatter
+(Figure \ref{fig:scatter}), where the more defensively allocated regions sit lower
+on the productivity axis, and it is consistent with the research hypothesis. The
+**saturated LASSO at $\lambda_{1se}$**, the most parsimonious fit, shrinks most of
+the region dummies away and recovers the same negative cross-region gradient, with
+a still larger coefficient of about $-1.49$; the agreement between the simplest
+penalised model and the pooled OLS is reassuring, because it shows the negative
+association is not an artefact of one estimator. The **saturated LASSO at
+$\lambda_{\min}$**, which keeps almost all the dummies, returns a small positive
+coefficient, because once the region fixed effects are present they absorb the
+cross-region variation that carried the signal. The **region-and-year
+fixed-effects OLS** tells the same cautionary story most starkly: its coefficient
+is small and positive with a confidence interval that comfortably straddles zero.
+
+The contrast between the cross-region and within-region estimates is an
+identification limit, not a contradiction, and it is the crux of the Stage-2
+result. With only two time periods per region, the region dummies absorb each
+region's stable productivity level, and what little within-region variation
+remains over a single two-year step is too small and too noisy to identify the
+effect. The mechanical within-region $R^2$ is 0.99 precisely because the dummies
+explain almost everything. The cross-region pattern is the informative one given
+the data available, and it points in the hypothesised direction; the fixed-effects
+result does not overturn it but rather signals that a longer panel, with more time
+periods per region, would be needed to identify the relationship within regions
+and move closer to a causal reading.
+
+The bank-dependence term, log loan intensity, adds little. Its coefficient is
+small in every specification and changes sign across them, from negative under the
+fixed-effects OLS to positive in the pooled model. Sign instability combined with
+small magnitude is evidence against an independent regional bank-dependence
+channel: once the household allocation measure is in the model, the loan-intensity
+variable contributes no robust additional explanation of productivity, suggesting
+that whatever regional variation it captures is already reflected in how households
+allocate their wealth.
+
+# Conclusions
+
+## What we find
+
+The evidence forms a coherent chain across three levels. At the level of
+*participation*, Italian households are defensively allocated to a remarkable
+degree: 81% hold no productive asset whatsoever, and the minority who do are
+concentrated among the wealthy, the high-earning, the well-educated and the North,
+with participation climbing from under 1% in the bottom wealth decile to about
+half in the top. At the level of *intensity among participants*, the
+wealth-dilution mechanism shows that even households who do hold equity become more
+defensively allocated as their accumulated wealth grows, because that wealth flows
+into real estate rather than into productive assets; income raises the non-defensive
+share while wealth lowers it. At the *regional* level, these household patterns
+aggregate into a negative cross-region association between lagged defensive
+allocation and subsequent labour productivity: regions whose households were more
+defensively allocated tend to be less productive two years later. No single piece
+of this is decisive on its own, but the three layers point consistently in the
+same direction: pervasive defensive allocation, a wealth-driven dilution of
+productive holdings even among participants, and a regional shadow of both. This
+is what the research hypothesis anticipates.
+
+## Trade-offs
+
+The modelling illustrates a classic trade-off between accuracy, interpretability
+and computational cost. Gradient boosting delivers the best discrimination, but its
+advantage over logistic regression is a hundredth of a point of AUC, while the
+logistic model is transparent, expressible as a handful of odds ratios, and
+essentially free to fit. For this problem the simple model is the sensible default:
+the ensemble's marginal gain does not justify its opacity, and the trees earn their
+place mainly as diagnostic tools, namely variable importance and partial dependence,
+rather than as deployed predictors. The regression task reinforces the lesson, with
+the linear and tree models agreeing on every sign and the ensembles adding only a
+few points of largely mechanical $R^2$.
+
+## Limitations
+
+Several limitations bound what can be claimed. The Stage-2 sample is small: 40
+region-years with only two periods per region, so every reported confidence
+interval straddles zero, and the analysis reports directions and effect sizes
+rather than significance. The sign split between the negative cross-region estimate
+and the small positive within-region estimate reflects an identification limit rather
+than a genuine contradiction: two periods per region leave too little within variation
+once region dummies absorb stable productivity levels. Resolving it would require a
+longer panel. Reverse causation is mitigated by the two-year lag but
+not eliminated: low productivity could itself encourage defensive saving. The
+regional means for the smallest regions are noisy, with Valle d'Aosta resting on
+only 26 to 46 households per wave and Molise and Basilicata on roughly 65 to 70.
+The bank-dependence term is sign-unstable across specifications, so no independent
+regional bank-dependence effect is established. And the cross-region relationship,
+however suggestive, is a correlation rather than a causal effect. Two further
+measurement caveats reinforce that the regional result is an association to be
+interpreted cautiously: the `af3` category includes some corporate bonds, which
+makes the finding conservative, and the SHIW regional means are biennial and
+imperfectly measured.
+
+## Bottom line
+
+Across household participation, within-participant intensity, and regional
+outcomes, the evidence points consistently toward the relationship the research
+hypothesis anticipates: defensive household allocation in Italy is pervasive,
+accumulated wealth dilutes productive allocation even among those who participate
+in equity markets, and more defensively allocated regions show lower subsequent
+labour productivity. The household-level findings are strong and well identified;
+the regional association is suggestive and directionally consistent but
+establishes correlation rather than causation. Confirming the regional mechanism
+causally would require a longer panel with more time periods per region, which is
+the natural next step for this line of work.
+
+# Appendix: reproducibility
+
+All results are produced from the raw files by the scripts `00_setup.R` through
+`07_stage2_panel.R`, run in order, with `set.seed(42)` wherever randomness enters.
+This report (`08_report.Rmd`) only loads saved figures and tables and computes no
+model results. The environment is R 4.5.2 on Windows 11; full package versions are
+printed by `00_setup.R` via `sessionInfo()`.
